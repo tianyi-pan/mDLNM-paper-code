@@ -7,13 +7,13 @@ library(dlnm) ; library(mgcv) ; library(splines) ; library(tsModel)
 
 Nt.list <- c(1000, 2000)
 fsurface.type.list <- c("usefplane", "useftemp", "usefcomplex")
-R <- 3000
+R <- 5000
 
 
 
 para <- expand.grid(Nt = Nt.list,
                     fsurface.type = fsurface.type.list,
-                    iter = 2000+(1:R))
+                    iter = 1:R)
 
 para_run_list <- as.list(data.frame(t(para))) # convert matrix to list by row
 

@@ -1,0 +1,148 @@
+## load packages
+library(tidyverse)
+library(dplyr)
+library(mgcv)
+library(lubridate) # for Day Of Week (DOW)
+
+
+
+library(dlnm); library(splines); library(tsModel) ## libraries for DRF-DLNM (Gasparrini et.al. 2017)
+
+
+region.choose <- "center"
+response.type <- "mort_Pulm_count"
+# response.type <- "mort_all_count"
+# response.type <- "mort_cir_count"
+
+
+for (window in 1:15) { 
+
+
+dataname <- file.path("data", paste0("NAPS_","PM25_O3_NO2", "_", response.type, "_data.RData"))
+modelname <- file.path("results", paste0("NAPS_GAM_window",window,"_",region.choose, "_", response.type, ".RData"))
+
+
+
+
+cat(modelname, "\n")
+if(file.exists(dataname)) {
+     cat("Load data")
+     load(file = dataname)
+}
+
+
+### fit model
+if(file.exists(modelname)) {
+     cat("Load model data")
+     load(modelname)
+     
+} else {
+     dat.fit <- filter(dat.fit.all, region == region.choose)
+     
+     
+     
+     starting.date <- as.Date("2001-01-01")
+     
+     dat.fit <- filter(dat.fit, (date >= starting.date))
+     dat.fit$date.num <- as.numeric(difftime(dat.fit$date, starting.date, units = "days"))
+     
+     cat("max date num: ", max(dat.fit$date.num) + starting.date, "\n")
+
+     if(response.type %in% c("mort_all_count", "mort_cir_count", "mort_Pulm_count")) {
+          dat.fit <- filter(dat.fit, (date <= as.Date("2015-12-31")))
+     }
+     
+     
+     
+     dat.fit <- dat.fit %>% mutate(y = replace_na(y, 0))
+
+
+     cat(length(as.character(unique(dat.fit$CD))), " CDs: \n")
+     cat(as.character(unique(dat.fit$CD)), "\n")
+
+     # sum(is.na(dat.fit$y))
+     # sum(is.na(dat.fit$PM25))
+                    
+     PM25.mean <- mean(dat.fit$PM25)
+     PM25.sd <- sd(dat.fit$PM25)
+     dat.fit$PM25.std <- (dat.fit$PM25 - PM25.mean)/PM25.sd
+     O3.mean <- mean(dat.fit$O3)
+     O3.sd <- sd(dat.fit$O3)
+     dat.fit$O3.std <- (dat.fit$O3 - O3.mean)/O3.sd
+     NO2.mean <- mean(dat.fit$NO2)
+     NO2.sd <- sd(dat.fit$NO2)
+     dat.fit$NO2.std <- (dat.fit$NO2 - NO2.mean)/NO2.sd
+
+
+     dat.fit$CD <- as.character(dat.fit$CD)     
+
+     dat.fit$t <- dat.fit$date.num
+
+     cat("Fit model window: ", window, " response: ", response.type, "\n")
+     
+
+     
+     get_X <- function(exposure.choose) {
+          if(exposure.choose == "PM25") {
+               dat.fit$x <- dat.fit$PM25
+          } else if (exposure.choose == "O3") {
+               dat.fit$x <- dat.fit$O3
+          } else if (exposure.choose == "NO2") {
+               dat.fit$x <- dat.fit$NO2
+          }
+
+
+          cd.list <- unique(dat.fit$CD)
+          Q <- list()
+          idx <- list()
+          for (cd in cd.list) {
+               cd_idx <- which(dat.fit$CD == cd)
+               # Calculate lags for this specific CD
+               Q_cd <- Lag(dat.fit$x[cd_idx], seq(0, window-1))
+               if(window == 1) {
+                    Q_cd <- matrix(Q_cd, ncol = 1)
+               } else {
+                    Q_cd <- Q_cd[-seq_len(window-1), , drop = FALSE]
+                    cd_idx <- cd_idx[-seq_len(window-1)]
+               }
+               
+               Q[[cd]] <- Q_cd
+               idx[[cd]] <- cd_idx
+          }
+          X <- rowMeans(do.call(rbind, Q), na.rm = TRUE)
+          idx <- do.call(c, idx)
+
+          
+
+          return(list(idx = idx, X = X))
+     }
+     
+     x1.avg <- get_X("PM25")$X
+     x2.avg <- get_X("O3")$X
+     x3.avg <- get_X("NO2")$X
+
+     dat.fit <- dat.fit[get_X("PM25")$idx, ]
+     dat.fit$CD <- factor(dat.fit$CD)
+     
+
+     start.time <- Sys.time()
+     GAM.results <- bam(y ~ s(x1.avg, bs = "bs", k = 10) + 
+                            s(x2.avg, bs = "bs", k = 10) + 
+                            s(x3.avg, bs = "bs", k = 10) + 
+                              s(temp, bs = "bs", k = 10) + 
+                              s(t, bs = "bs", k = 10) + 
+                              s(month, bs = "cc", k = 10) +
+                              s(CD, bs = "re") + 
+                              DOW + 
+                              offset(logpop),
+                         data = dat.fit,
+                         family = nb(),
+                         method = 'REML')
+
+     end.time <- Sys.time()
+     runtime <- end.time - start.time
+     save.image(modelname)
+     cat("Finish. GAM Model with window: ", window, " response: ", response.type, "\n")
+}
+
+}
